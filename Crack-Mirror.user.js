@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         크랙 미러 · Crack Mirror
 // @namespace    local.crack.mirror
-// @version      1.1.0
+// @version      1.1.1
 // @homepageURL  https://github.com/hawguking/Crack-Mirror
 // @supportURL   https://github.com/hawguking/Crack-Mirror/issues
 // @updateURL    https://raw.githubusercontent.com/hawguking/Crack-Mirror/main/Crack-Mirror.user.js
@@ -535,7 +535,10 @@ html[data-cm-theme=light] {
 [data-cm-ui=top]>[data-cm-icon] {height:44px;width:34px;color:var(--cm-icon)}
 [data-cm-ui=top]>[data-cm-icon=cracker] {color:#ffae16;margin-left:auto}
 [data-cm-ui=top]>[data-cm-icon=bell]{margin-left:-8px}
-[data-cm-mast] > :last-child:not([data-cm-ui]) button{width:35px!important}
+/* 검색창과 최근 검색어도 같은 열에 있다. 돋보기 자체만 줄인다. */
+[data-cm-mast] > :last-child:not([data-cm-ui]) > button:first-of-type {width:35px!important}
+[data-cm-searchbar] {z-index:3!important;pointer-events:auto!important}
+[data-cm-searchbar] > button:first-child {flex:none;touch-action:manipulation}
 [data-cm-ui=top].cm-right {padding:0 15px;gap:14px;flex:none;height:56px}
 [data-cm-ui=top]>.cm-gear {margin-left:auto;color:var(--cm-fg);width:36px}
 [data-cm-ui=top]>.cm-gear.cm-caption{font-size:13px;font-weight:500;color:var(--cm-dim)}
@@ -905,7 +908,7 @@ body > [data-cm-ui=viewnote] {position:fixed;top:calc(60px + env(safe-area-inset
 @media(max-width:365px){
  [data-cm-ui=top]:has(> [data-cm-ui=wide]) > [data-cm-icon=bell] {display:inline-flex}
  [data-cm-ui=top]:has(> [data-cm-ui=wide]) > :is([data-cm-icon],[data-cm-ui=wide]) {width:31px}
- [data-cm-mast] > :last-child:not([data-cm-ui]) button {width:31px!important}
+ [data-cm-mast] > :last-child:not([data-cm-ui]) > button:first-of-type {width:31px!important}
 }
 @media(max-width:330px){
  [data-cm-ui=top]:has(> [data-cm-ui=wide]) > a:not([data-cm-icon])+a:not([data-cm-icon]) {margin-left:6px}
@@ -1021,7 +1024,7 @@ body > [data-cm-ui=viewnote] {position:fixed;top:calc(60px + env(safe-area-inset
       }
     }
     function homeReading(){
-      if(!homeScroll||!root||!wideActive()||list||layers.size||doc.hidden)return;
+      if(!homeScroll||!root||!wideActive()||list||homeSearch||layers.size||doc.hidden)return;
       const y=Math.max(0,homeScroll.scrollTop),d=y-homeY;homeY=y;
       if(y<=2){tag(root,'foldtop',false);travel=0;return}
       if(!d)return;
@@ -1272,10 +1275,10 @@ body > [data-cm-ui=viewnote] {position:fixed;top:calc(60px + env(safe-area-inset
       if(reason)lastTouch=null;
       const id=nonce+(++stackTick);
       const rec={item,url:location.href,id,prev:stateId(),release:null};
-      try{H.pushState({...s,[key]:id},'',rec.url);backs.push(rec);lastSeen=id}catch{}
+      try{H.pushState({...s,[key]:id},'',rec.url);backs.push(rec);lastSeen=id;return rec}catch{}
     }
     const isOpen=item=>!!item?.isConnected && (item===toolView?.page?true:item===side?item.closest('[data-cm-open]')!=null:
-      item.getAttribute('data-state')!=='closed'&&(item===list||layers.has(item)));
+      item.getAttribute('data-state')!=='closed'&&(item===homeSearch||item===list||layers.has(item)));
     function prune(){
       if(backLock)return;
       const r=top();if(!r||isOpen(r.item))return;
@@ -1298,7 +1301,9 @@ body > [data-cm-ui=viewnote] {position:fixed;top:calc(60px + env(safe-area-inset
     function dismiss(el){
       if(!el?.isConnected||closePending.has(el))return;
       if(el===toolView?.page){closeTool();return}
-      if(el===side){
+      if(el===homeSearch){
+        closeHomeSearch(el);
+      }else if(el===side){
         if(sideBtn?.getAttribute('aria-label')==='사이드 패널 닫기')sideBtn.click();
       }else if(el===list){
         const c=$('button[aria-label="메뉴 닫기"]');
@@ -1315,6 +1320,38 @@ body > [data-cm-ui=viewnote] {position:fixed;top:calc(60px + env(safe-area-inset
         r.release=fn;dismiss(el);
         setTimeout(()=>{if(r.release && top()===r && isOpen(el)){r.release=null}},850);
       }else {dismiss(el);setTimeout(fn,50)}
+    }
+    // 모바일 홈의 돋보기는 주소를 바꾸지 않고 입력줄과 추천 목록을 따로 연다.
+    // 같은 헤더의 숨겨진 PC 입력란이나 대화방 검색에는 개입하지 않는다.
+    const searchLauncher='[data-cm-mast] > :last-child:not([data-cm-ui]) > button:first-of-type';
+    const homePath=p=>p==='/'||p==='/characters';
+    let homeSearch=null,searchEntry=null,fromResults=false;
+    function closeHomeSearch(row){
+      if(!row?.isConnected||closePending.has(row))return;
+      const button=$(':scope > button:first-child',row);
+      if(!button)return;
+      closePending.add(row);
+      // 사이트의 닫기 버튼을 통해 검색 모드와 다음 번 추천 목록까지 함께 초기화한다.
+      button.click();
+      setTimeout(()=>closePending.delete(row),300);
+    }
+    function syncHomeSearch(){
+      const slot=$(searchLauncher,root)?.parentElement;
+      const field=$('input[placeholder*="검색어를 입력"]',slot);
+      const row=branch(slot,field);
+      const next=row&&$(':scope > button:first-child',row)?row:null;
+      if(homeSearch!==next){
+        tag(homeSearch,'searchbar',false);
+        homeSearch=next;
+      }
+      if(!homeSearch)return;
+      tag(homeSearch,'searchbar');tag(root,'foldtop',false);
+      // 결과와 홈이 같은 헤더를 재사용할 때 추천 목록 없이 검색줄만 남을 수 있다.
+      if(fromResults){closeHomeSearch(homeSearch);return}
+      if(lastTouch?.kind==='homeSearch'){
+        const rec=protect(homeSearch,'homeSearch');
+        if(rec)searchEntry={id:rec.id,url:rec.url};
+      }
     }
     // 방마다 한 단계만 추가한다. 설정과 도구는 기존 기록을 그 위에 쌓는다.
     const roomKey='__cmRoomBack1';
@@ -1369,7 +1406,25 @@ body > [data-cm-ui=viewnote] {position:fixed;top:calc(60px + env(safe-area-inset
       setTimeout(()=>{if(roomEntry===entry&&location.href===entry.url)returnToList()},700);
     }
     window.addEventListener('popstate',e=>{
-      const r=top();
+      const path=cleanPath(),r=top();
+      if(lastPath==='/search'&&homePath(path))fromResults=true;
+      // 검색 결과가 추가되면 홈과 결과 사이에 검색창 전용 기록이 남는다.
+      // Next가 replaceState로 표시를 지우기 전에 그 한 단계만 건너뛴다.
+      // 실제 홈 기록의 popstate는 그대로 전달해 라우터가 화면을 복원한다.
+      if(searchEntry&&e.state?.[key]===searchEntry.id&&location.href===searchEntry.url){
+        // 결과가 렌더링되기 전에 바로 돌아온 경우에는 아직 이전 검색 기록이 맨 위에 있다.
+        if(lastPath==='/search'||(r?.id===searchEntry.id&&!backLock)){
+          e.stopImmediatePropagation();
+          if(r?.id===searchEntry.id)backs.pop();
+          fromResults=true;
+          searchEntry.skipped=true;
+          H.back();return;
+        }
+        if(searchEntry.skipped&&lastPath===path){
+          e.stopImmediatePropagation();
+          H.forward();return;
+        }
+      }
       if(!r&&roomEntry&&routeChat()&&!backLock&&!leavingRoom&&innerWidth<768){
         const entry=roomEntry;
         if(location.href===entry.url&&!e.state?.[roomKey]&&e.state?.key===entry.prevKey){
@@ -1387,6 +1442,7 @@ body > [data-cm-ui=viewnote] {position:fixed;top:calc(60px + env(safe-area-inset
       if(!backLock&&lastSeen!==r.id){request();return}
       e.stopImmediatePropagation();
       backs.pop();clearTimeout(backLock);backLock=0;lastSeen=stateId();
+      if(r.id===searchEntry?.id)searchEntry=null;
       if(isOpen(r.item)){
         if(!foreignDialog())dismiss(r.item);
         setTimeout(()=>{if(isOpen(r.item)&&location.href===r.url&&!backLock)protect(r.item);request()},390);
@@ -1397,6 +1453,7 @@ body > [data-cm-ui=viewnote] {position:fixed;top:calc(60px + env(safe-area-inset
     let lastSeen=stateId();
     // 네이티브 상단바, 사이드바와 목록이 살아 있을 때에만 변경한다.
     function loadPage(next,k,p){
+      tag(homeSearch,'searchbar',false);homeSearch=null;
       if(root){
         for(const [el,n] of uiFlags.splice(0))tag(el,n,false);
         for(const el of all('[data-cm-ui]',root))el.remove();
@@ -2149,6 +2206,7 @@ body > [data-cm-ui=viewnote] {position:fixed;top:calc(60px + env(safe-area-inset
       frameId=0;
       if(!doc.body||doc.hidden)return;
       const p=cleanPath(),k=innerWidth>=768?'':pageType(p);
+      if(p!==lastPath)fromResults=lastPath==='/search'&&homePath(p);
       const next=$('#__next main.relative.flex-1,#__next main,body > main,main[data-testid="crack-main"]');
       // 렌더링 도중 잠깐 나타나는 로딩 화면에는 별도의 탐색 구조를 만들지 않는다.
       if(!next||!k){
@@ -2164,6 +2222,7 @@ body > [data-cm-ui=viewnote] {position:fixed;top:calc(60px + env(safe-area-inset
       if(routeChat())fixRoom();
       else if(!$(':scope > [data-cm-ui=nav]',root))root.append(nav(appMode(k)===k?'home':k));
       chrome();
+      if(homePath(p))syncHomeSearch();
       if(!routeChat())homeContent();
       readIntent();sidebar();checkTabs();reconcileLayers();inset();lastSeen=stateId();
       if(routeChat()&&room)armRoomBack();
@@ -2188,6 +2247,9 @@ body > [data-cm-ui=viewnote] {position:fixed;top:calc(60px + env(safe-area-inset
       if(e.type==='pointerdown')lastWrite=performance.now();
       if(!main||el.closest(outside))return;
       const b=el.closest('button,[role=button],a');
+      if(e.type==='click'&&homePath(cleanPath())&&b?.matches(searchLauncher)){
+        fromResults=false;recordTouch('homeSearch');
+      }
       if(el.closest(M))recordTouch('settings');
       else if(b&&(b.hasAttribute('data-cm-modelbtn')||bar?.contains(b)&&/채팅 모델 선택/.test(b.textContent)))recordTouch('models');
       else if(side?.contains(el))prefOrigin(el,b);
